@@ -15,6 +15,7 @@ cd "$ROOT"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 # GitHub hands out the odd 503: retry those (curl's --retry skips 404, so absent files fail at once)
 RETRY=(--retry 5 --retry-delay 15)
+MIN_KTREE_BYTES=$((50 * 1024 * 1024))   # smaller linux-<kver>.tar.xz assets hold no pre-compiled tree
 
 MIN="$(jq -r .min_kernel versions.json)"
 PER_TAG="$(jq -r .drivers_per_tag versions.json)"
@@ -71,10 +72,17 @@ for kver in $KERNELS; do
     done
   done < "$WORK/pairs"
   [ -n "$builds" ] || continue
-  gcc="$(gh release view "$kver" --repo ich777/unraid_kernel --json body --jq .body || true)"
-  gcc="$(grep -oE 'gcc_[0-9.]+' <<<"$gcc" || true)"; gcc="${gcc%%$'\n'*}"
+  rel="$(gh release view "$kver" --repo ich777/unraid_kernel --json body,assets || true)"
+  gcc="$(jq -r '.body // ""' <<<"$rel" | grep -oE 'gcc_[0-9.]+' || true)"; gcc="${gcc%%$'\n'*}"
   if [ -z "$gcc" ]; then
     echo "warning: $kver: no gcc version in the ich777/unraid_kernel release body, skipped" >&2
+    continue
+  fi
+  # A pre-compiled tree is ~300 MB. ich777 has published one with only the Unraid sources and patches
+  # (6.18.68, ~1 MB), which build.sh cannot use: skip such a kernel until the asset is replaced.
+  size="$(jq -r --arg f "linux-$kver.tar.xz" '[(.assets // [])[] | select(.name == $f) | .size][0] // 0' <<<"$rel")"
+  if [ "$size" -lt "$MIN_KTREE_BYTES" ]; then
+    echo "warning: $kver: linux-$kver.tar.xz is $size bytes, too small for a pre-compiled kernel tree, skipped" >&2
     continue
   fi
   echo "$kver: $(grep -c . <<<"$builds") package(s) to build with $gcc" >&2

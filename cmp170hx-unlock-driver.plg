@@ -3,11 +3,11 @@
   <!ENTITY name      "cmp170hx-unlock-driver">
   <!ENTITY author    "IDmedia">
   <!ENTITY repo      "IDmedia/cmp170hx-unlock-driver">
-  <!ENTITY version   "2026.12.20">
+  <!ENTITY version   "2026.12.20a">
   <!ENTITY launch    "Settings/cmp170hx-unlock-driver">
   <!ENTITY gitURL    "https://github.com/&repo;/raw/main">
   <!ENTITY pluginURL "&gitURL;/&name;.plg">
-  <!ENTITY md5       "48f0e988424dbe364b7b63990677c634">
+  <!ENTITY md5       "1b92bfd5f3a31debd216b336025f94bc">
   <!ENTITY plugin    "/boot/config/plugins/&name;">
   <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
 ]>
@@ -16,7 +16,7 @@
 
 <CHANGES>
 
-###2026.12.20
+###2026.12.20a
 - Fuse-burned 8 GB cards: a card with 10 of its 12 memory partitions active gets 80 GiB (81920 MiB) instead of 64 GiB; stock cards are unchanged. New setting *80 GB memory* (Automatic, Log only, Off). Needs the rebuilt driver packages (build 2), which the daily check or *Download package now* fetches
 - Fuse-burned 8 GB cards: PCIe is taken past Gen2 to Gen3 by itself, one card at a time at boot, and to Gen4 for a card you set to Gen4 (never automatically). Stock cards stay at Gen2. The *PCIe Gen2 retrain* setting is now *PCIe speed* (Automatic, Up to Gen3, Gen2 only, Off); a previous Disabled carries over as Off
 - A card that falls off the bus while at Gen4 gets Gen4 disabled for its slot, so the next boot keeps it at Gen3

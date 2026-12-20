@@ -35,3 +35,17 @@ Third-party material
 
 3. ich777/unraid_kernel (https://github.com/ich777/unraid_kernel) supplies the pre-compiled Unraid
    kernel trees and build images used by CI only. Nothing from it is shipped to users.
+
+4. cmp170hx-8gb-vfi-tools (https://github.com/darkmaniac7/cmp170hx-8gb-vfi-tools)
+   - ci/patches/fb-geometry-80g.patch: GPL-2.0 (ci/patches/LICENSE-GPL-2.0), like the cmpunlocker patches it
+     builds on. Applied after cmpunlocker's patches; its corresponding source is that file plus item 2.
+   - source/usr/local/emhttp/plugins/cmp170hx-unlock-driver/pcie/cmp-rmwalk and cmp-gen4retrain: copied from
+     tools/pcie at commit d7a2332, MIT License, Copyright (c) 2026 darkmaniac7. Changed: the Xid count reads
+     dmesg instead of journalctl.
+   - ci/tools/cmp-pcie-tool.c: a C port of tools/pcie/cmp-e1steps (same commit and license), plus a read-only
+     PCIe fuse reader new in this plugin. Built into the modules packages as /usr/local/sbin/cmp-pcie-tool.
+
+5. cmp170hx-10gb-pcie-gen4 (https://github.com/darkmaniac7/cmp170hx-10gb-pcie-gen4)
+   ci/patches/set_pcie_speed.c (tools/, commit 33d7341), MIT License, Copyright (c) 2026 darkmaniac7
+   (ci/patches/LICENSE-MIT-set_pcie_speed); based on lixiangwuxian/170hx_tips Gen3_unlock_en.md. Built per
+   driver version into the modules packages as /usr/local/sbin/cmp-pcie-speed.

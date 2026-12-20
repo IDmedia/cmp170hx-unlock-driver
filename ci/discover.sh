@@ -5,7 +5,10 @@
 #             x the newest drivers_per_tag drivers that tag supports (its driver/VERSION) and that have a
 #               stock unraid-nvidia-driver package on any kernel (the userspace source)
 #             x every profile
-#   missing = wanted minus what the kernel's manifest.json already lists
+#   missing = wanted minus what the kernel's manifest already lists at the current build: manifest.json, or with
+#             versions.json "channel": "testing" manifest-testing.json (see publish.sh)
+# With channel stable, a missing package that manifest-testing.json lists at the current build is promoted
+# (publish.sh --promote), not rebuilt.
 # FORCE_KVER=<kver> rebuilds everything for that one kernel.
 # Usage: ci/discover.sh <child-pipeline.yml>      Needs: gh (GH_TOKEN, GH_REPO), jq, curl.
 set -euo pipefail
@@ -21,6 +24,9 @@ MIN="$(jq -r .min_kernel versions.json)"
 PER_TAG="$(jq -r .drivers_per_tag versions.json)"
 mapfile -t REFS < <(jq -r '.cmpunlocker[]' versions.json)
 mapfile -t PROFILES < <(jq -r '.profiles[]' versions.json)
+BUILD="$(jq -r '.build // 1' versions.json)"   # a listed package of an older build counts as missing
+CHANNEL="$(jq -r '.channel // "stable"' versions.json)"
+[[ "$CHANNEL" =~ ^(stable|testing)$ ]] || { echo "ERROR: versions.json channel must be stable or testing" >&2; exit 1; }
 STOCK="$(gh api --paginate repos/unraid/unraid-nvidia-driver/releases --jq '.[].assets[].name')"
 
 # "<driver> <ref>" pairs we build
@@ -49,29 +55,41 @@ fi
 : > "$WORK/jobs"
 for kver in $KERNELS; do
   [ "$(printf '%s\n%s\n' "$MIN" "${kver%%-*}" | sort -V | head -1)" = "$MIN" ] || continue
-  have=""
+  have_s=""; have_t=""; has_t=0
   # published manifests only, as the plugin sees them (gh would also find drafts).
   # Only a 404 means "nothing built yet": on any other error we would queue a rebuild of everything.
   if [ -z "${FORCE_KVER:-}" ]; then
-    code="$(curl -sSL "${RETRY[@]}" -o "$WORK/manifest.json" -w '%{http_code}' \
-      "https://github.com/$GH_REPO/releases/download/$kver/manifest.json")"
-    case "$code" in
-      200) have="$(jq -r '.packages[] | "\(.driver) \(.cmpunlocker) \(.profile)"' "$WORK/manifest.json")"
-           jq -r '.packages[].driver' "$WORK/manifest.json" >> "$WORK/listed"
-           cp "$WORK/manifest.json" "$WORK/m-$kver.json" ;;
-      404) ;;
-      *) echo "ERROR: fetching $kver/manifest.json: HTTP $code" >&2; exit 1 ;;
-    esac
+    for mf in manifest.json manifest-testing.json; do
+      code="$(curl -sSL "${RETRY[@]}" -o "$WORK/$mf" -w '%{http_code}' \
+        "https://github.com/$GH_REPO/releases/download/$kver/$mf")"
+      case "$code" in
+        200) list="$(jq -r '.packages[] | "\(.driver) \(.cmpunlocker) \(.profile) \(.build // 1)"' "$WORK/$mf")"
+             jq -r '.packages[].driver' "$WORK/$mf" >> "$WORK/listed"
+             if [ "$mf" = manifest.json ]; then have_s="$list"; cp "$WORK/$mf" "$WORK/m-$kver.json"
+             else have_t="$list"; has_t=1; cp "$WORK/$mf" "$WORK/t-$kver.json"; fi ;;
+        404) ;;
+        *) echo "ERROR: fetching $kver/$mf: HTTP $code" >&2; exit 1 ;;
+      esac
+    done
   fi
-  builds=""
+  have="$have_s"; if [ "$CHANNEL" = testing ] && [ "$has_t" = 1 ]; then have="$have_t"; fi
+  builds=""; promote=0
   while read -r drv ref; do
     for profile in "${PROFILES[@]}"; do
-      grep -qxF "$drv $ref $profile" <<<"$have" && continue
-      builds+="      KVER=$kver DRV=$drv CMPUNLOCKER_REF=$ref PROFILE=$profile bash ci/build.sh && ok=\$((ok+1)) || failed=\$((failed+1))"$'\n'
+      grep -qxF "$drv $ref $profile $BUILD" <<<"$have" && continue
+      if [ "$CHANNEL" = stable ] && grep -qxF "$drv $ref $profile $BUILD" <<<"$have_t"; then promote=1; continue; fi
+      builds+="      KVER=$kver DRV=$drv CMPUNLOCKER_REF=$ref PROFILE=$profile BUILD=$BUILD bash ci/build.sh && ok=\$((ok+1)) || failed=\$((failed+1))"$'\n'
       echo "$drv" >> "$WORK/userspace"
     done
   done < "$WORK/pairs"
-  [ -n "$builds" ] || continue
+  if [ -z "$builds" ]; then
+    if [ "$promote" = 1 ]; then
+      echo "$kver: build $BUILD to be promoted from manifest-testing.json to manifest.json" >&2
+      echo "$kver" >> "$WORK/building"
+      printf '\npublish:%s:\n  extends: .gh\n  stage: publish\n  script:\n    - bash ci/publish.sh %s --promote\n' "$kver" "$kver" >> "$WORK/jobs"
+    fi
+    continue
+  fi
   rel="$(gh release view "$kver" --repo ich777/unraid_kernel --json body,assets || true)"
   gcc="$(jq -r '.body // ""' <<<"$rel" | grep -oE 'gcc_[0-9.]+' || true)"; gcc="${gcc%%$'\n'*}"
   if [ -z "$gcc" ]; then
@@ -114,6 +132,7 @@ publish:$kver:
   script:
     - bash ci/publish.sh $kver
 EOF
+  [ "$promote" = 0 ] || echo "    - bash ci/publish.sh $kver --promote" >> "$WORK/jobs"
 done
 
 # Every driver a published manifest lists needs its userspace release, and the manifest must carry that
@@ -129,9 +148,10 @@ for drv in $(sort -u "$WORK/listed"); do
          echo "$drv" >> "$WORK/userspace"; sha="" ;;
     *) echo "ERROR: fetching nvidia-$drv/userspace.json: HTTP $code" >&2; exit 1 ;;
   esac
-  for m in "$WORK"/m-*.json; do
+  for m in "$WORK"/[mt]-*.json; do    # m-<kver>.json manifest.json, t-<kver>.json manifest-testing.json
+    [ -e "$m" ] || continue
     cur="$(jq -r --arg d "$drv" 'if any(.packages[]; .driver == $d) then .userspace[$d].sha256 // "none" else empty end' "$m")"
-    [ -z "$cur" ] || [ "$cur" = "$sha" ] || { m="${m##*/m-}"; echo "${m%.json}" >> "$WORK/stale"; }
+    [ -z "$cur" ] || [ "$cur" = "$sha" ] || { m="${m##*/[mt]-}"; echo "${m%.json}" >> "$WORK/stale"; }
   done
 done
 for kver in $(sort -u "$WORK/stale"); do

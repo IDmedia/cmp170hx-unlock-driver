@@ -56,8 +56,10 @@ foreach (array_filter(explode("\n", $smi)) as $l) {
     if ($id === '20c2')      $unlock = $mem >= 60000 ? 'unlocked' : ($mem <= 16384 ? 'stock' : 'unexpected');
     elseif ($id === '2082')  $unlock = ($mem >= 35000 && $mem < 60000) ? 'unlocked' : ($mem <= 16384 ? 'stock' : 'unexpected');
     else                     $unlock = 'not_cmp';
+    // about 81920 MiB: a fuse-burned 8 GB card with 10 of 12 FB partitions, run at 80 GiB by the geometry patch
     $gpus[] = ['index' => $f[0], 'name' => $f[1], 'bus' => preg_replace('/^0+:/', '', $f[2]), 'device' => $id,
-               'memory_mib' => $mem, 'gen_current' => $f[5], 'gen_max' => $f[6], 'ecc' => $f[7], 'unlock' => $unlock];
+               'memory_mib' => $mem, 'gen_current' => $f[5], 'gen_max' => $f[6], 'ecc' => $f[7], 'unlock' => $unlock,
+               'layout_80g' => $id === '20c2' && $mem >= 76000];
 }
 $out['gpus'] = $gpus;
 
@@ -73,6 +75,9 @@ if (!$out['pma_ok'] && (int)sh('{ dmesg; cat /var/log/syslog*; } | grep -c "late
     @touch("$run/pma-seen");
 }
 $out['gen2_log'] = sh('tail -n 3 /var/log/gen2.log');
+$out['pcie_log'] = sh("tail -n 12 $run/pcie.log");
+$out['pcie_disabled'] = array_values(array_map('basename', glob("/boot/config/plugins/$name/pcie-guard/disabled-*") ?: []));
+$out['fb_geometry'] = sh("cat $run/fb-geometry");
 $out['installed_package'] = sh('ls /var/log/packages | grep -E "^cmp170hx-(nvidia|modules)-"');
 $pkgs = "/boot/config/plugins/$name/packages";
 $out['cached_package'] = sh("ls -1 $pkgs/" . escapeshellarg($out['kernel']) . "/*.txz $pkgs/nvidia/*.txz | xargs -r -n1 basename");

@@ -9,15 +9,37 @@ $cmp  = "/usr/local/emhttp/plugins/$name/include/cmp.sh";
 // Save settings (same-page POST; cmp.sh validates every value again)
 $saved = false;
 if (isset($_POST['cmp_save'])) {
-  $fields = ['driver_version' => 'drv', 'cmpunlocker_ref' => 'ref', 'card_profile' => 'profile', 'gen2_enable' => 'gen2', 'update_check' => 'notify'];
+  $fields = ['driver_version' => 'drv', 'cmpunlocker_ref' => 'ref', 'card_profile' => 'profile', 'pcie_speed' => 'pcie', 'fb_geometry' => 'fbgeom', 'driver_channel' => 'channel', 'update_check' => 'notify'];
   foreach ($fields as $key => $field) {
     $val = $_POST[$field] ?? '';
     if ($val !== '') shell_exec("$cmp set " . escapeshellarg($key) . ' ' . escapeshellarg($val) . ' 2>&1');
   }
+  // per-card overrides: card_pcie[<bus>], card_fb[<bus>]; "default" removes one
+  foreach (['card_pcie', 'card_fb'] as $grp) {
+    foreach ((array)($_POST[$grp] ?? []) as $bus => $val) {
+      if (preg_match('/^[0-9a-f]{2}$/', (string)$bus) && is_string($val) && $val !== '') {
+        shell_exec("$cmp set " . escapeshellarg("{$grp}_$bus") . ' ' . escapeshellarg($val) . ' 2>&1');
+      }
+    }
+  }
   $saved = true;
 }
+$retried = false;
+if (isset($_POST['cmp_pcie_retry'])) {
+  shell_exec("$cmp pcie-retry 2>&1");
+  $retried = true;
+}
 $s = is_readable("/boot/config/plugins/$name/settings.cfg") ? (parse_ini_file("/boot/config/plugins/$name/settings.cfg", false, INI_SCANNER_RAW) ?: []) : [];
-$cur = array_merge(['driver_version' => 'latest', 'cmpunlocker_ref' => 'latest', 'card_profile' => 'auto', 'gen2_enable' => 'true', 'update_check' => 'true'], $s);
+// pcie_speed replaced gen2_enable; until cmp.sh has migrated the file, "false" shows as Off
+$defaults = ['driver_version' => 'latest', 'cmpunlocker_ref' => 'latest', 'card_profile' => 'auto', 'pcie_speed' => (($s['gen2_enable'] ?? '') === 'false' ? 'off' : 'auto'), 'fb_geometry' => 'auto', 'driver_channel' => 'stable', 'update_check' => 'true'];
+$cur = array_merge($defaults, $s);
+// 8 GB cards by PCI bus (domain 0), the slots the per-card settings apply to
+$cards8 = [];
+foreach (explode("
+", (string)shell_exec('lspci -nn 2>/dev/null')) as $l) {
+  if (preg_match('/^(?:0000:)?([0-9a-f]{2}):00\.0 .*\[10de:20c2\]/i', $l, $m)) $cards8[] = strtolower($m[1]);
+}
+$cards8 = array_values(array_unique($cards8));
 ?>
 
 <script>
@@ -100,7 +122,7 @@ function renderStatus(d) {
   } else {
     d.gpus.forEach(function(x) {
       g += '<div class="cmp-gpu"><b>' + esc(x.index) + ': ' + esc(x.name) + '</b> <span class="cmp-dim">' + esc(x.bus) + '</span><br>';
-      g += 'Memory: <b>' + esc((x.memory_mib / 1024).toFixed(1)) + ' GiB</b> (' + esc(x.memory_mib) + ' MiB) ' + unlockChip(x) + '<br>';
+      g += 'Memory: <b>' + esc((x.memory_mib / 1024).toFixed(1)) + ' GiB</b> (' + esc(x.memory_mib) + ' MiB) ' + unlockChip(x) + (x.layout_80g ? ' ' + chip('80 GB layout', 'ok') : '') + '<br>';
       g += 'PCIe link: gen ' + esc(x.gen_current) + ' now, max ' + esc(x.gen_max) + ' <span class="cmp-dim">(the link may idle at a lower gen)</span><br>';
       g += 'ECC: ' + esc(x.ecc) + '</div>';
     });
@@ -117,6 +139,12 @@ function renderStatus(d) {
     : chip('Not found', 'warn') + ' <span class="cmp-dim">late PMA extension status=0x0</span>';
   hc += '<tr><td>Unlock marker in kernel log</td><td>' + marker + '</td></tr>';
   hc += '<tr><td>Gen2 retrain log</td><td><code>' + (d.gen2_log ? esc(d.gen2_log).replace(/\n/g, '<br>') : 'no log') + '</code></td></tr>';
+  hc += '<tr><td>Gen3/Gen4 log</td><td><code>' + (d.pcie_log ? esc(d.pcie_log).replace(/\n/g, '<br>') : 'nothing this boot') + '</code></td></tr>';
+  if (d.pcie_disabled && d.pcie_disabled.length) {
+    hc += '<tr><td>Disabled after a failure</td><td>' + d.pcie_disabled.map(function(f) { return chip(f.replace('disabled-g4-', 'Gen4, bus ').replace('disabled-', 'Gen3, bus '), 'warn'); }).join(' ')
+       + '<form method="post" style="display:inline;margin-left:8px"><input type="hidden" name="csrf_token" value="<?=htmlspecialchars($var['csrf_token'] ?? '', ENT_QUOTES)?>"><input type="submit" name="cmp_pcie_retry" value="Retry PCIe speed-up"></form></td></tr>';
+  }
+  hc += '<tr><td>80 GB memory check</td><td><code>' + (d.fb_geometry ? esc(d.fb_geometry).replace(/\n/g, '<br>') : 'no 8 GB card checked this boot (needs a driver build with the 80 GB patch)') + '</code></td></tr>';
   hc += '</table>';
   document.getElementById('cmp-health').innerHTML = hc;
 
@@ -197,6 +225,9 @@ span.cmp-chip.cmp-dim { background:#666; opacity:1; }
 <?php if ($saved): ?>
 <div class="cmp-banner cmp-b-warn" style="max-width:1100px;margin:8px auto"><b>Settings saved.</b> Click <i>Download package now</i> to fetch a changed driver version, then reboot to apply it.</div>
 <?php endif; ?>
+<?php if ($retried): ?>
+<div class="cmp-banner cmp-b-warn" style="max-width:1100px;margin:8px auto"><b>PCIe speed-up allowed again on every slot.</b> It runs at the next boot. If a step takes the server down again, it is disabled again for that slot.</div>
+<?php endif; ?>
 
 <div id="cmp-banners" style="max-width:1100px;margin:0 auto"></div>
 
@@ -236,18 +267,47 @@ span.cmp-chip.cmp-dim { background:#666; opacity:1; }
           <?php endforeach; ?>
         </select>
         <p class="cmp-note">Leave on Auto-detect. A profile that contradicts the detected card is refused at boot.</p></td></tr>
-      <tr><td><b>PCIe Gen2 retrain</b></td><td>
-        <select name="gen2">
-          <option value="true" <?=$cur['gen2_enable'] === 'true' ? 'selected' : ''?>>Enabled</option>
-          <option value="false" <?=$cur['gen2_enable'] === 'false' ? 'selected' : ''?>>Disabled</option>
+      <tr><td><b>PCIe speed</b></td><td>
+        <select name="pcie">
+          <?php foreach (['auto' => 'Automatic', 'gen3' => 'Up to Gen3', 'gen2' => 'Gen2 only', 'off' => 'Off (no retrain)'] as $v => $l): ?>
+          <option value="<?=$v?>" <?=$cur['pcie_speed'] === $v ? 'selected' : ''?>><?=$l?></option>
+          <?php endforeach; ?>
         </select>
-        <p class="cmp-note">Reloads the driver once at boot and retrains the link to Gen2 (cmpunlocker hammer). Applies at next boot.</p></td></tr>
+        <p class="cmp-note">Every card is retrained to Gen2 at boot. An 8 GB card whose PCIe fuses were burned for Gen3 is then taken to Gen3 by itself (about 1 minute per card). Gen4 is never automatic: set a card to <i>Gen4</i> in its row below (only a card whose fuses allow it; the Gen3/Gen4 log says so), and the next boot tries it (about 1.5 minutes more). Be at the server for that boot, ready to power it off and on if it freezes. If Gen4 holds, the card gets it at every boot. <i>Up to Gen3</i> also ignores Gen4 in the card rows. A stock card stays at Gen2. If the server goes down during a step, or a card fails Gen4 or later falls off the bus at Gen4, that step is disabled for that slot until you click <i>Retry PCIe speed-up</i>. Link width is kept as the card trained it (x4 stock, up to x16 with the capacitor mod, or what the slot offers). Applies at next boot.</p></td></tr>
+      <tr><td><b>80 GB memory</b></td><td>
+        <select name="fbgeom">
+          <?php foreach (['auto' => 'Automatic', 'log' => 'Log only', 'off' => 'Off'] as $v => $l): ?>
+          <option value="<?=$v?>" <?=$cur['fb_geometry'] === $v ? 'selected' : ''?>><?=$l?></option>
+          <?php endforeach; ?>
+        </select>
+        <p class="cmp-note">An 8 GB card burned to 10 of its 12 memory partitions gets 80 GiB; every other card keeps 64 GiB. <i>Log only</i> reports per card whether it would get 80 GiB without using it; <i>Off</i> gives every card 64 GiB. Applies at next boot.</p></td></tr>
+<?php foreach ($cards8 as $b): ?>
+      <tr><td><b>Card in bus <?=$b?></b></td><td>
+        PCIe <select name="card_pcie[<?=$b?>]">
+          <?php foreach (['default' => 'As set above', 'gen4' => 'Gen4 (tried at next boot)', 'gen2' => 'Gen2 only'] as $v => $l): ?>
+          <option value="<?=$v?>" <?=($cur["card_pcie_$b"] ?? 'default') === $v ? 'selected' : ''?>><?=$l?></option>
+          <?php endforeach; ?>
+        </select>
+        80 GB <select name="card_fb[<?=$b?>]">
+          <?php foreach (['default' => 'As set above', 'auto' => 'Automatic', 'log' => 'Log only', 'off' => 'Off'] as $v => $l): ?>
+          <option value="<?=$v?>" <?=($cur["card_fb_$b"] ?? 'default') === $v ? 'selected' : ''?>><?=$l?></option>
+          <?php endforeach; ?>
+        </select>
+        <p class="cmp-note">This card only (the slot, bus <?=$b?>), at next boot. <i>Gen4</i>: see <i>PCIe speed</i> above.</p></td></tr>
+<?php endforeach; ?>
       <tr><td><b>Update notifications</b></td><td>
         <select name="notify">
           <option value="true" <?=$cur['update_check'] === 'true' ? 'selected' : ''?>>Enabled</option>
           <option value="false" <?=$cur['update_check'] === 'false' ? 'selected' : ''?>>Disabled</option>
         </select>
         <p class="cmp-note">At boot and daily (8-10 am): warns before an unsupported Unraid upgrade and, with <i>Latest</i>, downloads newer drivers for the next reboot.</p></td></tr>
+      <tr><td><b>Driver builds</b></td><td>
+        <select name="channel">
+          <?php foreach (['stable' => 'Stable', 'testing' => 'Testing (pre-release)'] as $v => $l): ?>
+          <option value="<?=$v?>" <?=$cur['driver_channel'] === $v ? 'selected' : ''?>><?=$l?></option>
+          <?php endforeach; ?>
+        </select>
+        <p class="cmp-note">Leave on <i>Stable</i>. <i>Testing</i> installs driver builds that are published but not yet released to everyone, where there are any for your kernel. Click <i>Download package now</i> after changing it, then reboot.</p></td></tr>
       <tr><td></td><td>
         <input type="submit" name="cmp_save" value="Save settings">
         <input type="button" value="Download package now" onclick="downloadPkg()">

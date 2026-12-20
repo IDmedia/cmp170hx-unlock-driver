@@ -3,11 +3,11 @@
   <!ENTITY name      "cmp170hx-unlock-driver">
   <!ENTITY author    "IDmedia">
   <!ENTITY repo      "IDmedia/cmp170hx-unlock-driver">
-  <!ENTITY version   "2026.11.08">
+  <!ENTITY version   "2026.12.20a">
   <!ENTITY launch    "Settings/cmp170hx-unlock-driver">
   <!ENTITY gitURL    "https://github.com/&repo;/raw/main">
   <!ENTITY pluginURL "&gitURL;/&name;.plg">
-  <!ENTITY md5       "e2b5e3d5f2a5764a3d28218922b8e331">
+  <!ENTITY md5       "1b92bfd5f3a31debd216b336025f94bc">
   <!ENTITY plugin    "/boot/config/plugins/&name;">
   <!ENTITY emhttp    "/usr/local/emhttp/plugins/&name;">
 ]>
@@ -15,6 +15,16 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" min="7.0.0" support="https://github.com/&repo;/issues">
 
 <CHANGES>
+
+###2026.12.20a
+- Fuse-burned 8 GB cards: a card with 10 of its 12 memory partitions active gets 80 GiB (81920 MiB) instead of 64 GiB; stock cards are unchanged. New setting *80 GB memory* (Automatic, Log only, Off). Needs the rebuilt driver packages (build 2), which the daily check or *Download package now* fetches
+- Fuse-burned 8 GB cards: PCIe is taken past Gen2 to Gen3 by itself, one card at a time at boot, and to Gen4 for a card you set to Gen4 (never automatically). Stock cards stay at Gen2. The *PCIe Gen2 retrain* setting is now *PCIe speed* (Automatic, Up to Gen3, Gen2 only, Off); a previous Disabled carries over as Off
+- A card that falls off the bus while at Gen4 gets Gen4 disabled for its slot, so the next boot keeps it at Gen3
+- If the server goes down during a card's Gen3 or Gen4 step, that step is disabled for that slot at the next boot, with a notification and a *Retry PCIe speed-up* button on the status page
+- No Python needed: the fuse read and the Gen4 step are done by a small tool in the driver packages. Gen4 is only tried in a slot whose root port supports it
+- Per-card settings: cap one card's PCIe speed or change its 80 GB setting without touching the others
+- New setting *Driver builds* (Stable, Testing): try pre-release driver builds before they go to everyone
+- Status page: Gen3/Gen4 log, each card's 80 GB decision, an *80 GB layout* label on the GPU
 
 ###2026.11.08
 - Unlock marker is recorded at boot, so it stays OK however long the server runs (takes effect after the next reboot)

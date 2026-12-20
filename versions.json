@@ -4,5 +4,5 @@
   "drivers_per_tag": 2,
   "profiles": ["8gb", "10gb", "mixed"],
   "build": 2,
-  "channel": "testing"
+  "channel": "stable"
 }

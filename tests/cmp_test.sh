@@ -17,6 +17,8 @@ stub installpkg 'echo "$(basename "$1")" >> "$TEST_DIR/installed"'
 stub modinfo    'grep -q . "$TEST_DIR/installed" 2>/dev/null'     # "installed" once a package was installed
 # removepkg and nvidia-smi too, so the suite is safe to run on a server with the driver installed
 for c in rmmod depmod logger nvidia-ctk removepkg nvidia-smi; do stub "$c" 'exit 0'; done
+# sync: the PCIe crash guard syncs its markers; the real one flushes every disk of the host (minutes on a busy runner)
+stub sync 'exit 0'
 stub modprobe   '[ ! -f "$TEST_DIR/no_gpu_driver" ]'      # touch no_gpu_driver: the module fails to load
 stub dmesg      'cat "$TEST_DIR/dmesg" 2>/dev/null'
 stub crontab    'if [ "${1:-}" = -l ]; then cat "$TEST_DIR/crontab" 2>/dev/null; else cat > "$TEST_DIR/crontab"; fi'
